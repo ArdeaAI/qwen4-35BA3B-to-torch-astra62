@@ -45,6 +45,7 @@ Run `uv run poe devops` for lint, type checks, and tests. The architecture guide
 
 ## Original README.md and prompts used for each model/harness
 
+```
 ### qwen4-35BA3B-to-torch
 Going to see if I can get qwen into torch
 
