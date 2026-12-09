@@ -1,0 +1,52 @@
+# How a prompt moves through Qwen4
+
+The published Qwen4-35B-A3B has a language decoder, a vision encoder, and an auxiliary multi-token predictor. We will build them with randomly initialized weights. Phase 2 defines their dimensions in two immutable Python presets. Reading either preset allocates no tensors. [Local configuration](../qwentorch/model/config.py) · [Pinned Qwen configuration](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/c93e56b88723044caa5fb44d752795e41f7a0cc8/config.json)
+
+```mermaid
+flowchart TD
+    ids["Token IDs"] --> embeddings["Token embeddings"]
+    pixels["Image patches and grid"] --> encoder["Vision encoder"]
+    encoder --> merger["Merge each 2 by 2 patch group"]
+    embeddings --> sequence["Sequence of decoder inputs"]
+    merger -->|"Fill image positions"| sequence
+    sequence --> streams["Four residual streams"]
+    ids -->|"Bigrams and trigrams at layer 2"| decoder["Decoder blocks"]
+    streams --> decoder
+    decoder --> mixer["Final stream mixer"]
+    mixer --> logits["Language head produces next-token scores"]
+    decoder -->|"Residual streams"| mtp["Auxiliary multi-token predictor"]
+    next["Next token embedding"] --> mtp
+```
+
+## Follow one input
+
+1. **Text.** Each token ID selects one vector from the embedding table. A text-only prompt goes straight to the decoder. With an image, the processor also supplies placeholder IDs, image patches, and their grid coordinates. The original IDs stay available for the decoder's n-gram lookups. [Multimodal forward pass](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2322-L2403)
+2. **Vision.** A 3D convolution embeds each RGB patch spanning two frames and 16 × 16 pixels. The encoder adds interpolated position embeddings and applies self-attention and a GELU feed-forward network. The merger groups four neighboring patches and projects them to decoder width. For an input grid of one temporal group by 4 × 4 patches, the tiny encoder produces 16 vectors of width 32. The merger emits four vectors of width 64, one for each image placeholder. The decoder uses time, row, and column coordinates for rotary positions. [Vision encoder and merger](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1777-L2024)
+3. **Decoder.** Each input vector starts four residual streams. A learned gate mixes them before each attention or expert operation and feeds the result back into the streams. Three Gated DeltaNet layers use a causal convolution and a recurrent state. Every fourth layer uses Qwen Sparse Attention (QSA). Its indexer scores groups of past tokens to select which keys the query attends to. This is the checkpoint's `full_attention` entry. Before attention in layer 2 (Python index 1), the original token IDs supply hashed bigram and trigram embeddings. [Decoder blocks](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1494-L1576) · [QSA indexer](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1295-L1363)
+4. **Experts and next-token prediction.** After attention, each block routes each token through a subset of SiLU-gated feed-forward experts. Their weighted outputs are added to a separately gated shared expert. After the last block, a final mixer reduces the four streams to one vector per position. A separate output matrix projects it to vocabulary scores. With the tiny preset, a batch of two 12-token sequences produces logits shaped `[2, 12, 512]`. [Expert routing](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L651-L754) · [Language head](https://github.com/huggingface/transformers/blob/99072df78023800debf516bf7f37b92ba39ebfeb/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2659-L2688)
+5. **Multi-token prediction (MTP).** The auxiliary branch combines the next token's embedding with the preceding decoder streams. It normalizes and projects each input, sums the projections, and applies its own sparse-attention decoder block to predict a further token. The checkpoint contains the MTP parameters. The pinned Transformers implementation skips those weights, so the forward-path reference for this branch is SGLang. [Checkpoint index](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/c93e56b88723044caa5fb44d752795e41f7a0cc8/model.safetensors.index.json) · [MTP input fusion](https://github.com/sgl-project/sglang/blob/436aaf05c23fb61b8ad17316c3a376a6334896c8/python/sglang/srt/models/qwen4_exp_mtp.py#L102-L120) · [MTP forward pass](https://github.com/sgl-project/sglang/blob/436aaf05c23fb61b8ad17316c3a376a6334896c8/python/sglang/srt/models/qwen4_exp_mtp.py#L196-L229)
+
+## What shrinks for a local run
+
+The tiny preset keeps one complete four-layer decoder cycle, n-gram injection, all four residual streams, the shared expert, the vision merger, and the MTP branch. These settings change the amount of work each component does. [Preset definitions](../qwentorch/model/config.py)
+
+| Dimension | Official | Tiny |
+|---|---:|---:|
+| Decoder layers × hidden width | 40 × 2,048 | 4 × 64 |
+| Vocabulary / context length | 248,320 / 1,048,576 | 512 / 128 |
+| DeltaNet key / value heads, width per head | 16 / 32, width 128 | 2 / 4, width 16 |
+| QSA query / key-value heads, width per head | 16 / 2, width 256 | 4 / 1, width 32 |
+| QSA index head width / token budget | 128 / 2,048 | 16 / 16 |
+| Rotary frequency pairs for time / row / column | 11 / 11 / 10 | 2 / 1 / 1 |
+| Routed experts selected / available | 8 / 256 | 2 / 8 |
+| Feed-forward width in each routed or shared expert | 512 | 32 |
+| Residual mixer rank | 256 | 8 |
+| N-gram base vocabulary / embedding width | 10,000,000 / 2,048 | 257 / 64 |
+| Vision blocks / heads | 27 / 16 | 2 / 4 |
+| Vision hidden / feed-forward / output width | 1,152 / 4,304 / 2,048 | 32 / 64 / 64 |
+| Learned vision position grid | 48 × 48 | 8 × 8 |
+| Text parameter dtype | bfloat16 | float32 |
+
+The tiny vocabulary reserves ID 500 for both beginning and end of text, 501 and 502 for the vision delimiters, 503 for image placeholders, and 504 for video placeholders. Its input IDs belong to this local vocabulary. The published tokenizer emits IDs for the official preset.
+
+To inspect a preset from the checkout, run `uv run python -c 'from qwentorch.model.config import TINY_CONFIG; print(TINY_CONFIG.vision_config)'`. The configuration tests check the complete official preset against the pinned JSON digest and verify the dimensions shared across components. [Configuration tests](../tests/test_config.py)
