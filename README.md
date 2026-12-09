@@ -9,24 +9,46 @@ We want to have lots of developer niceties such as it saving model snapshots per
 
 We want to use `uv` and `poethepoet` for running scripts so that I can either run something like `uv run train` with a default dataset, `uv run prompt "my text"`, or `uv run app` which will start a nice TUI using `https://ratatui.rs/` that uses arrow keys, enter, space, and backspace for navigation and selection. The TUI can have 'q' for quit, but it should not override any default terminal behaviors like `ctrl-c` or taking over mouse control/scrolling.
 
+## Pretrain on text
+
+Run `uv run train` (or `uv run poe train`) to train a randomly initialized tiny model on the CPU. The default corpus repeats a short color sequence so you can watch the model learn it in 80 AdamW updates. To use your own material, put a UTF-8 text file in `datasets/` and pass its path. [Default training text](datasets/lantern.txt)
+
+```sh
+uv run train
+uv run train --dataset datasets/my-text.txt --steps 200 --slug my-first-run
+uv run train --help
+```
+
+**Follow one update.** The tiny tokenizer uses one ID per byte and adds ID 500 at each end of the file. Suppose a sampled window starts at the beginning of a file containing `ABC`. Inputs `[500, 65, 66]` have next-token targets `[65, 66, 67]`. The auxiliary multi-token predictor also sees the actual next token and aims one token further ahead, so its targets are `[66, 67]`. Each update samples contiguous windows, computes `next_token_loss + 0.1 * mtp_loss`, clips the gradient norm to 1, and applies AdamW. Text alone supplies no gradient to the vision encoder. The sparse attention indexer chooses blocks by integer index and receives no gradient from either loss. [Window sampling](qwentorch/data.py) · [Training loop](qwentorch/train.py)
+
+**Try the official dimensions.** `--preset official` uses the same training loop with the published Qwen4-35B-A3B architecture and ordinary-text tokenizer. The first use fetches the pinned 4.8 MB BPE vocabulary. For offline use, pass `--vocab-file /path/to/tiktoken.model`. The full model has 56.8 billion parameters, about 114 GB for its bfloat16 weights alone. Gradients, optimizer state, and activations require additional memory on the selected device. [Preset dimensions](docs/architecture.md#what-shrinks-for-a-local-run) · [Qwen vocabulary](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/c93e56b88723044caa5fb44d752795e41f7a0cc8/tiktoken.model)
+
+**Inspect a run.** The command prints next-token loss on the same first training window before and after training. This measures how well the model fits material it saw. Each run writes three files under the current working directory.
+
+| File | Contents |
+|---|---|
+| `model/<run>/checkpoint.pt` | Final model weights, config, tokenizer identity, training settings, and the two fixed-window losses |
+| `results/<run>/metrics.csv` | Next-token, multi-token, and combined loss for each optimizer update |
+| `results/<run>/loss.png` | The two prediction losses plotted over optimizer steps |
+
 ## Repository layout
 
 `qwentorch/main.py` is the entry point for `uv run app`. Both presets now connect the vision encoder, language decoder, and prediction heads. Start with the [Qwen4 architecture map](docs/architecture.md), [run the language decoder](docs/architecture.md#run-the-language-decoder), or [follow an image through the full model](docs/architecture.md#run-an-image-and-text-prompt).
 
 ```text
 qwentorch/
-  main.py         Command entry points for app, train, and prompt
+  main.py         Entry point for app
   model/          PyTorch configuration, language decoder, vision encoder, and their integration
     config.py     Official and tiny dimensions for the same architecture
     decoder.py    Language decoder, next-token head, and auxiliary multi-token predictor
     vision.py     Patch embedding, spatial attention, and patch merging
     multimodal.py Combine visual features and text, then score the prompt
-  data.py         Text and image preparation, tokenization, and batching
-  train.py        Pretraining loop
-  generate.py     Load a checkpoint and predict the next tokens
-  runs.py         Name runs, save snapshots and metrics, and plot results
-  posttrain.py    Instruction tuning from a saved base model
-tui/              Ratatui interface to the Python commands
+  data.py         UTF-8 and official tokenization, training windows, and targets
+  train.py        Entry point for train, optimizer loop, and per-step metrics
+  generate.py     Planned checkpoint loading and prompting
+  runs.py         Paired run directories, checkpoint writes, and loss plots
+  posttrain.py    Planned instruction tuning from a saved base model
+tui/              Planned Ratatui interface to the Python commands
 tests/            Tests for each implemented capability
 datasets/         Training material, including the default example
 model/<run>/      Model snapshots

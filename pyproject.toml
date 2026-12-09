@@ -9,16 +9,19 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "matplotlib",
     "poethepoet",
     "pytest",
     "ruff",
-    "ty",
+    "tiktoken",
     "torch",
+    "ty",
 ]
 
 
 [project.scripts]
 app = "qwentorch.main:main"
+train = "qwentorch.train:main"
 # uv run poe lint
 # uv run poe format
 # uv run poe types
@@ -26,6 +29,7 @@ app = "qwentorch.main:main"
 # uv run poe devops
 
 [tool.poe.tasks]
+train = "train"
 lint = "ruff check ."
 format = "ruff format ."
 types = "ty check"
@@ -42,6 +46,7 @@ build-backend = "uv_build"
 module-root = ""
 namespace = true
 module-name = ["qwentorch"]
+source-include = ["datasets/lantern.txt"]
 
 
 [tool.ruff]
