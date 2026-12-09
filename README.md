@@ -31,6 +31,16 @@ uv run train --help
 | `results/<run>/metrics.csv` | Next-token, multi-token, and combined loss for each optimizer update |
 | `results/<run>/loss.png` | The two prediction losses plotted over optimizer steps |
 
+## Prompt a saved base model
+
+```sh
+uv run prompt "After red comes" --max-new-tokens 7 --trace
+```
+
+With the default lantern training run, this printed `After red comes green.` The first prediction was ID 32, a space. The model then saw `After red comes ` and predicted ID 103, the byte for `g`. Each step scores the growing prefix, takes the highest-scoring ordinary text or end-of-text token at the final position, and feeds that prediction back into the model. The trace prints each chosen ID and its bytes to stderr. Stdout contains the prompt and its continuation. [Greedy decoding loop](qwentorch/generate.py)
+
+The command loads the most recently saved `model/*/checkpoint.pt` in the current directory. Pass `--checkpoint model/<run>/checkpoint.pt` to reproduce a particular run. The snapshot selects the tiny byte tokenizer or the official Qwen tokenizer. An official checkpoint accepts the same offline `--vocab-file` as training. Generation stops at end of text, the requested token count (32 by default), or the model's context limit. The beginning token counts toward that limit. An overlong prompt produces an error. Use `uv run poe prompt` with the same arguments for the Poe task.
+
 ## Repository layout
 
 `qwentorch/main.py` is the entry point for `uv run app`. Both presets now connect the vision encoder, language decoder, and prediction heads. Start with the [Qwen4 architecture map](docs/architecture.md), [run the language decoder](docs/architecture.md#run-the-language-decoder), or [follow an image through the full model](docs/architecture.md#run-an-image-and-text-prompt).
@@ -45,7 +55,7 @@ qwentorch/
     multimodal.py Combine visual features and text, then score the prompt
   data.py         UTF-8 and official tokenization, training windows, and targets
   train.py        Entry point for train, optimizer loop, and per-step metrics
-  generate.py     Planned checkpoint loading and prompting
+  generate.py     Entry point for prompt, checkpoint loading, and greedy decoding
   runs.py         Paired run directories, checkpoint writes, and loss plots
   posttrain.py    Planned instruction tuning from a saved base model
 tui/              Planned Ratatui interface to the Python commands

@@ -33,17 +33,23 @@ def official_encoding(vocab_file: Path | None = None) -> tiktoken.Encoding:
     return tiktoken.Encoding(name="qwen4-base-text", pat_str=pattern, mergeable_ranks=ranks, special_tokens={})
 
 
+def text_bpe(preset: PresetType, vocab_file: Path | None = None) -> tiktoken.Encoding | None:
+    if preset == "official":
+        return official_encoding(vocab_file)
+    if vocab_file is not None:
+        raise ValueError("--vocab-file applies to the official preset")
+    return None
+
+
+def encode_text(text: str, bpe: tiktoken.Encoding | None) -> list[int]:
+    return list(text.encode("utf-8")) if bpe is None else bpe.encode_ordinary(text)
+
+
 def read_corpus(path: Path, preset: PresetType, vocab_file: Path | None = None) -> Tensor:
-    raw = path.read_bytes()
-    text = raw.decode("utf-8")
+    text = path.read_bytes().decode("utf-8")
     if not text:
         raise ValueError("The training corpus is empty")
-    if preset == "tiny":
-        if vocab_file is not None:
-            raise ValueError("--vocab-file applies to the official preset")
-        ids = list(raw)
-    else:
-        ids = official_encoding(vocab_file).encode_ordinary(text)
+    ids = encode_text(text, text_bpe(preset, vocab_file))
     config = PRESETS[preset].text_config
     return torch.tensor([config.bos_token_id, *ids, config.eos_token_id], dtype=torch.long)
 
