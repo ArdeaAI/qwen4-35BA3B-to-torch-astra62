@@ -31,7 +31,7 @@ uv run train --help
 | `results/<run>/metrics.csv` | Next-token, multi-token, and combined loss for each optimizer update |
 | `results/<run>/loss.png` | The two prediction losses plotted over optimizer steps |
 
-## Prompt a saved base model
+## Prompt a saved checkpoint
 
 ```sh
 uv run prompt "After red comes" --max-new-tokens 7 --trace
@@ -41,12 +41,30 @@ With the default lantern training run, this printed `After red comes green.` The
 
 The command loads the most recently saved `model/*/checkpoint.pt` in the current directory. Pass `--checkpoint model/<run>/checkpoint.pt` to reproduce a particular run. The snapshot selects the tiny byte tokenizer or the official Qwen tokenizer. An official checkpoint accepts the same offline `--vocab-file` as training. Generation stops at end of text, the requested token count (32 by default), or the model's context limit. The beginning token counts toward that limit. An overlong prompt produces an error. Use `uv run poe prompt` with the same arguments for the Poe task.
 
+## Instruction-tune a saved checkpoint
+
+Use the checkpoint path printed by `train` in place of `<base-run>`. Both presets use the tokenizer and model dimensions recorded in that checkpoint.
+
+```sh
+uv run posttrain --checkpoint model/<base-run>/checkpoint.pt
+uv run prompt "Reply with the color following red:" --checkpoint model/<tuned-run>/checkpoint.pt
+```
+
+The bundled JSONL file contains 12 training instructions and three held-out prompts about the lantern's color cycle. To supply your own examples, pass `--dataset datasets/my-instructions.jsonl`. Each line contains `split` (`train` or `eval`), `prompt`, and `response`. Prompt and response are literal text. For example, the response to `Name the color after red:` is `" green"`, including its leading space. Keep the two splits' prompts disjoint. [Bundled instruction pairs](datasets/lantern-instructions.jsonl)
+
+**Follow one update.** The model sees the prompt and preceding answer tokens. Only predictions of the answer and its end-of-text token contribute to cross-entropy. The final prompt position predicts the first answer token. The default run makes one AdamW update per training pair and shuffles the pairs each epoch. Twelve epochs give 144 updates. [Data preparation](qwentorch/data.py) · [Supervised loss and optimizer](qwentorch/posttrain.py)
+
+Before and after tuning, the command greedily completes each held-out prompt with the same token budget. An exact match requires the expected response bytes followed by end-of-text. In the tiny lantern run, the base checkpoint matched **0 of 3** and the tuned checkpoint matched **3 of 3**. These examples test new wording for the same three color transitions.
+
+The command saves a separate `model/<tuned-run>/checkpoint.pt` with the parent checkpoint path. Under `results/<tuned-run>/`, `comparison.json` records every prompt, expected answer, and both completions. `metrics.csv` and `loss.png` show the training response loss. Use `uv run poe posttrain` with the same arguments for the Poe task.
+
 ## Use the terminal interface
 
 Run `uv run app` or `uv run poe app` in the directory where you want to read and write runs. The inline menu uses Ratatui through its Python bindings. [PyTatui](https://pypi.org/project/pytatui/)
 
 - **Train on text** offers the bundled lantern corpus and `.txt` files under `datasets/`. Choose the file, then the preset to start training. Tiny is selected first. Both presets use the training command's CPU defaults.
 - **Prompt a checkpoint** lists completed checkpoints under `model/`, newest first. Choose a run, type the text to continue, and press Enter. Spaces and `q` are ordinary characters in the text editor.
+- **Instruction tuning** asks for a starting checkpoint and a JSONL dataset. The resulting checkpoint appears in the prompt menu when tuning finishes.
 
 In menus, ↑ and ↓ move the highlight, Enter or Space selects, Backspace or Esc goes back, and `q` quits. Ctrl-C interrupts the app, including an active training or prompting command. Command output stays in the terminal's scrollback, and the menu returns after the command finishes. The mouse wheel stays available for normal scrolling. [Menu and keyboard handling](tui/qwen_menu.py) · [Command dispatch](qwentorch/main.py)
 
@@ -66,7 +84,7 @@ qwentorch/
   train.py        Entry point for train, optimizer loop, and per-step metrics
   generate.py     Entry point for prompt, checkpoint loading, and greedy decoding
   runs.py         Paired run directories, checkpoint writes, and loss plots
-  posttrain.py    Planned instruction tuning from a saved base model
+  posttrain.py    Supervised instruction tuning and held-out checkpoint comparison
 tui/              Inline Ratatui menus and keyboard navigation
 tests/            Tests for each implemented capability
 datasets/         Training material, including the default example

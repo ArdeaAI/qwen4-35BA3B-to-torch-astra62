@@ -1,4 +1,6 @@
+import json
 from base64 import b64decode
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -8,12 +10,13 @@ import torch
 from tiktoken.load import read_file_cached
 from torch import Tensor
 
-from qwentorch.model.config import OFFICIAL_CONFIG, TINY_CONFIG
+from qwentorch.model.config import OFFICIAL_CONFIG, TINY_CONFIG, TextConfigType
 
 type PresetType = Literal["tiny", "official"]
 
 PRESETS = {"tiny": TINY_CONFIG, "official": OFFICIAL_CONFIG}
 DEFAULT_DATASET = Path(__file__).with_name("lantern.txt").resolve()
+DEFAULT_INSTRUCTIONS = Path(__file__).with_name("lantern-instructions.jsonl").resolve()
 QWEN_REVISION = "c93e56b88723044caa5fb44d752795e41f7a0cc8"
 QWEN_VOCAB_URL = f"https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/{QWEN_REVISION}/tiktoken.model"
 QWEN_VOCAB_SHA256 = "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
@@ -63,3 +66,41 @@ def sample_batch(corpus: Tensor, sequence_length: int, batch_size: int, generato
     starts = torch.randint(len(windows), (batch_size,), generator=generator)
     batch = windows[starts]
     return batch[:, :-1], batch[:, 1:]
+
+
+@dataclass(frozen=True)
+class InstructionExampleType:
+    prompt: str
+    response: str
+    prompt_ids: list[int]
+    response_ids: list[int]
+
+
+def read_instructions(path: Path, config: TextConfigType, bpe: tiktoken.Encoding | None) -> tuple[list[InstructionExampleType], list[InstructionExampleType]]:
+    splits: dict[str, list[InstructionExampleType]] = {"train": [], "eval": []}
+    with path.open(encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            location = f"{path}:{line_number}"
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"{location}: {error.msg}") from error
+            if not isinstance(row, dict) or row.get("split") not in ("train", "eval"):
+                raise ValueError(f"{location}: expected an object with split 'train' or 'eval'")
+            prompt, response = row.get("prompt"), row.get("response")
+            if not isinstance(prompt, str) or not prompt.strip() or not isinstance(response, str) or not response.strip():
+                raise ValueError(f"{location}: prompt and response must be nonblank strings")
+            # A BPE merge across this boundary would change the prefix seen at inference.
+            prompt_ids = [config.bos_token_id, *encode_text(prompt, bpe)]
+            response_ids = [*encode_text(response, bpe), config.eos_token_id]
+            if len(prompt_ids) + len(response_ids) > config.max_position_embeddings:
+                raise ValueError(f"{location}: example exceeds the {config.max_position_embeddings}-token context")
+            splits[row["split"]].append(InstructionExampleType(prompt, response, prompt_ids, response_ids))
+    train, held_out = splits["train"], splits["eval"]
+    if not train or not held_out:
+        raise ValueError(f"{path}: provide at least one train and one eval example")
+    if {row.prompt for row in train}.intersection(row.prompt for row in held_out):
+        raise ValueError(f"{path}: a prompt appears in both train and eval")
+    return train, held_out

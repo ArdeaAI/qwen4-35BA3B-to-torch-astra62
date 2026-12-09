@@ -23,8 +23,10 @@ def latest_checkpoint(model_dir: Path) -> Path:
     return checkpoints[0]
 
 
-def load_checkpoint(path: Path, device: str = "cpu") -> tuple[Qwen4ForConditionalGeneration, PresetType]:
-    snapshot = torch.load(path, weights_only=True, map_location="cpu", mmap=True)
+def load_checkpoint(path: Path, device: str = "cpu", *, mmap: bool = True) -> tuple[Qwen4ForConditionalGeneration, PresetType]:
+    if (device == "mps" and not torch.backends.mps.is_available()) or (device == "cuda" and not torch.cuda.is_available()):
+        raise ValueError(f"Requested device is unavailable: {device}")
+    snapshot = torch.load(path, weights_only=True, map_location="cpu", mmap=mmap)
     if not isinstance(snapshot, dict) or snapshot.get("format_version") != 1:
         raise ValueError("Unsupported checkpoint format. Expected a version 1 training snapshot.")
     preset = snapshot.get("preset")
@@ -68,7 +70,7 @@ def greedy_tokens(model: Qwen4ForConditionalGeneration, prompt_ids: list[int], *
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Continue text from a saved Qwen4 base checkpoint using greedy decoding.")
+    parser = argparse.ArgumentParser(description="Continue text from a saved Qwen4 checkpoint using greedy decoding.")
     parser.add_argument("text", help="Text prefix to continue (an empty string starts at the beginning token)")
     parser.add_argument("--checkpoint", type=Path, help="Checkpoint file (default: most recently saved under model/)")
     parser.add_argument("--max-new-tokens", type=int, default=32, help="Maximum number of new tokens (default: 32)")
@@ -78,8 +80,6 @@ def main() -> None:
     args = parser.parse_args()
     try:
         checkpoint = args.checkpoint or latest_checkpoint(Path("model"))
-        if (args.device == "mps" and not torch.backends.mps.is_available()) or (args.device == "cuda" and not torch.cuda.is_available()):
-            raise ValueError(f"Requested device is unavailable: {args.device}")
         model, preset = load_checkpoint(checkpoint, args.device)
         if preset == "tiny" and args.device == "cpu":
             torch.set_num_threads(1)

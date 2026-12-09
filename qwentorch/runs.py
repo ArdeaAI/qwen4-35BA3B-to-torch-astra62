@@ -41,12 +41,13 @@ def create_run(root: Path, slug: str) -> RunPathsType:
         return RunPathsType(model_dir, results_dir)
 
 
-def plot_losses(results_dir: Path, next_token_losses: list[float], mtp_losses: list[float]) -> None:
+def plot_losses(results_dir: Path, next_token_losses: list[float], mtp_losses: list[float] | None = None) -> None:
     steps = range(1, len(next_token_losses) + 1)
     figure = Figure(figsize=(7, 4), layout="constrained")
     axes = figure.subplots()
-    axes.plot(steps, next_token_losses, label="Next token")
-    axes.plot(steps, mtp_losses, label="Two tokens ahead")
+    axes.plot(steps, next_token_losses, label="Response and end of text" if mtp_losses is None else "Next token")
+    if mtp_losses is not None:
+        axes.plot(steps, mtp_losses, label="Two tokens ahead")
     axes.set(xlabel="Optimizer step", ylabel="Cross-entropy (nats per token)", title="Training loss")
     axes.legend()
     figure.savefig(results_dir / "loss.png")

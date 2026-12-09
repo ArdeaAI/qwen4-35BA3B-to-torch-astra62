@@ -9,6 +9,7 @@ results/
 models/
 **/datasets/*
 !/datasets/lantern.txt
+!/datasets/lantern-instructions.jsonl
 
 
 # ==================================================================

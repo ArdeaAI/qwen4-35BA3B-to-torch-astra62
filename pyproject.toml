@@ -23,6 +23,7 @@ dependencies = [
 [project.scripts]
 app = "qwentorch.main:main"
 prompt = "qwentorch.generate:main"
+posttrain = "qwentorch.posttrain:main"
 train = "qwentorch.train:main"
 # uv run poe lint
 # uv run poe format
@@ -33,6 +34,7 @@ train = "qwentorch.train:main"
 [tool.poe.tasks]
 app = "app"
 prompt = "prompt"
+posttrain = "posttrain"
 train = "train"
 lint = "ruff check ."
 format = "ruff format ."
@@ -50,7 +52,7 @@ build-backend = "uv_build"
 module-root = ""
 namespace = true
 module-name = ["qwentorch", "tui"]
-source-include = ["datasets/lantern.txt"]
+source-include = ["datasets/lantern.txt", "datasets/lantern-instructions.jsonl"]
 
 
 [tool.ruff]

@@ -1,0 +1,15 @@
+{"split":"train","prompt":"Name the color after red:","response":" green"}
+{"split":"train","prompt":"Name the color after green:","response":" blue"}
+{"split":"train","prompt":"Name the color after blue:","response":" red"}
+{"split":"train","prompt":"Which color follows red:","response":" green"}
+{"split":"train","prompt":"Which color follows green:","response":" blue"}
+{"split":"train","prompt":"Which color follows blue:","response":" red"}
+{"split":"train","prompt":"Give the lantern color after red:","response":" green"}
+{"split":"train","prompt":"Give the lantern color after green:","response":" blue"}
+{"split":"train","prompt":"Give the lantern color after blue:","response":" red"}
+{"split":"train","prompt":"Next lantern color for red:","response":" green"}
+{"split":"train","prompt":"Next lantern color for green:","response":" blue"}
+{"split":"train","prompt":"Next lantern color for blue:","response":" red"}
+{"split":"eval","prompt":"Reply with the color following red:","response":" green"}
+{"split":"eval","prompt":"Reply with the color following green:","response":" blue"}
+{"split":"eval","prompt":"Reply with the color following blue:","response":" red"}
