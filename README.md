@@ -41,6 +41,15 @@ With the default lantern training run, this printed `After red comes green.` The
 
 The command loads the most recently saved `model/*/checkpoint.pt` in the current directory. Pass `--checkpoint model/<run>/checkpoint.pt` to reproduce a particular run. The snapshot selects the tiny byte tokenizer or the official Qwen tokenizer. An official checkpoint accepts the same offline `--vocab-file` as training. Generation stops at end of text, the requested token count (32 by default), or the model's context limit. The beginning token counts toward that limit. An overlong prompt produces an error. Use `uv run poe prompt` with the same arguments for the Poe task.
 
+## Use the terminal interface
+
+Run `uv run app` or `uv run poe app` in the directory where you want to read and write runs. The inline menu uses Ratatui through its Python bindings. [PyTatui](https://pypi.org/project/pytatui/)
+
+- **Train on text** offers the bundled lantern corpus and `.txt` files under `datasets/`. Choose the file, then the preset to start training. Tiny is selected first. Both presets use the training command's CPU defaults.
+- **Prompt a checkpoint** lists completed checkpoints under `model/`, newest first. Choose a run, type the text to continue, and press Enter. Spaces and `q` are ordinary characters in the text editor.
+
+In menus, ↑ and ↓ move the highlight, Enter or Space selects, Backspace or Esc goes back, and `q` quits. Ctrl-C interrupts the app, including an active training or prompting command. Command output stays in the terminal's scrollback, and the menu returns after the command finishes. The mouse wheel stays available for normal scrolling. [Menu and keyboard handling](tui/qwen_menu.py) · [Command dispatch](qwentorch/main.py)
+
 ## Repository layout
 
 `qwentorch/main.py` is the entry point for `uv run app`. Both presets now connect the vision encoder, language decoder, and prediction heads. Start with the [Qwen4 architecture map](docs/architecture.md), [run the language decoder](docs/architecture.md#run-the-language-decoder), or [follow an image through the full model](docs/architecture.md#run-an-image-and-text-prompt).
@@ -58,7 +67,7 @@ qwentorch/
   generate.py     Entry point for prompt, checkpoint loading, and greedy decoding
   runs.py         Paired run directories, checkpoint writes, and loss plots
   posttrain.py    Planned instruction tuning from a saved base model
-tui/              Planned Ratatui interface to the Python commands
+tui/              Inline Ratatui menus and keyboard navigation
 tests/            Tests for each implemented capability
 datasets/         Training material, including the default example
 model/<run>/      Model snapshots

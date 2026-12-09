@@ -11,6 +11,7 @@ requires-python = ">=3.14"
 dependencies = [
     "matplotlib",
     "poethepoet",
+    "pytatui>=1.0.0",
     "pytest",
     "ruff",
     "tiktoken",
@@ -30,6 +31,7 @@ train = "qwentorch.train:main"
 # uv run poe devops
 
 [tool.poe.tasks]
+app = "app"
 prompt = "prompt"
 train = "train"
 lint = "ruff check ."
@@ -47,7 +49,7 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-root = ""
 namespace = true
-module-name = ["qwentorch"]
+module-name = ["qwentorch", "tui"]
 source-include = ["datasets/lantern.txt"]
 
 

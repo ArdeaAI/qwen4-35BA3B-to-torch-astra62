@@ -127,3 +127,7 @@ def main() -> None:
         train(options)
     except (OSError, ValueError) as error:
         parser.exit(1, f"train: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

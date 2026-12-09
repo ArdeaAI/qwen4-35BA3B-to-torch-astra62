@@ -11,12 +11,16 @@ from qwentorch.data import PRESETS, TOKENIZERS, PresetType, encode_text, text_bp
 from qwentorch.model.multimodal import Qwen4ForConditionalGeneration
 
 
-def latest_checkpoint(model_dir: Path) -> Path:
+def saved_checkpoints(model_dir: Path) -> list[Path]:
     files = (path for path in model_dir.glob("*/checkpoint.pt") if path.is_file())
-    latest = max(files, key=lambda path: (path.stat().st_mtime_ns, path), default=None)
-    if latest is None:
+    return sorted(files, key=lambda path: (path.stat().st_mtime_ns, path), reverse=True)
+
+
+def latest_checkpoint(model_dir: Path) -> Path:
+    checkpoints = saved_checkpoints(model_dir)
+    if not checkpoints:
         raise FileNotFoundError(f"No checkpoint under {model_dir}. Run 'uv run train' or pass --checkpoint PATH.")
-    return latest
+    return checkpoints[0]
 
 
 def load_checkpoint(path: Path, device: str = "cpu") -> tuple[Qwen4ForConditionalGeneration, PresetType]:
@@ -98,3 +102,7 @@ def main() -> None:
         print(args.text + continuation.decode("utf-8", errors="backslashreplace"))
     except (OSError, ValueError, RuntimeError, EOFError, UnpicklingError) as error:
         parser.exit(1, f"prompt: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
