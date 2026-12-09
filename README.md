@@ -11,7 +11,7 @@ We want to use `uv` and `poethepoet` for running scripts so that I can either ru
 
 ## Repository layout
 
-`qwentorch/main.py` is the entry point for `uv run app`. The model configuration and language decoder are in place. The remaining modules will arrive as we reach them in the walkthrough. Start with the [Qwen4 architecture map](docs/architecture.md) or [run the tiny decoder](docs/architecture.md#run-the-language-decoder).
+`qwentorch/main.py` is the entry point for `uv run app`. Both presets now connect the vision encoder, language decoder, and prediction heads. Start with the [Qwen4 architecture map](docs/architecture.md), [run the language decoder](docs/architecture.md#run-the-language-decoder), or [follow an image through the full model](docs/architecture.md#run-an-image-and-text-prompt).
 
 ```text
 qwentorch/
@@ -19,6 +19,8 @@ qwentorch/
   model/          PyTorch configuration, language decoder, vision encoder, and their integration
     config.py     Official and tiny dimensions for the same architecture
     decoder.py    Language decoder, next-token head, and auxiliary multi-token predictor
+    vision.py     Patch embedding, spatial attention, and patch merging
+    multimodal.py Combine visual features and text, then score the prompt
   data.py         Text and image preparation, tokenization, and batching
   train.py        Pretraining loop
   generate.py     Load a checkpoint and predict the next tokens

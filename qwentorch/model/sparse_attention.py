@@ -22,7 +22,7 @@ def rotary_embeddings(config: TextConfigType, positions: Tensor, dtype: torch.dt
     return phases.cos().to(dtype), phases.sin().to(dtype)
 
 
-def _rotate(inputs: Tensor, rotary: RotaryPair) -> Tensor:
+def apply_rotary(inputs: Tensor, rotary: RotaryPair) -> Tensor:
     cosine, sine = rotary
     width = cosine.size(-1)
     rotated, unchanged = inputs[..., :width], inputs[..., width:]
@@ -45,11 +45,11 @@ class BlockIndexer(nn.Module):
     def forward(self, inputs: Tensor, rotary: RotaryPair) -> Tensor:
         length = inputs.size(1)
         query, key = self.index_qk_proj(inputs).split((self.heads * self.width, self.width), dim=-1)
-        query = _rotate(self.q_layernorm(query.unflatten(-1, (self.heads, self.width))), rotary)
+        query = apply_rotary(self.q_layernorm(query.unflatten(-1, (self.heads, self.width))), rotary)
         padded = F.pad(key, (0, 0, 0, -length % self.group_size))
         pooled = padded.unflatten(1, (-1, self.group_size)).float().mean(2).to(key.dtype)
         group_rotary = (rotary[0][:, :: self.group_size], rotary[1][:, :: self.group_size])
-        key = _rotate(self.k_layernorm(pooled).unsqueeze(-2), group_rotary).squeeze(-2)
+        key = apply_rotary(self.k_layernorm(pooled).unsqueeze(-2), group_rotary).squeeze(-2)
         scores = (query.float() @ key.float().transpose(-1, -2).unsqueeze(1)).relu().sum(-2) * self.width**-0.5
 
         tokens = torch.arange(length, device=inputs.device)
@@ -83,8 +83,8 @@ class SparseAttention(nn.Module):
         repeats = self.config.num_attention_heads // self.config.num_key_value_heads
         query, gate = self.q_proj(inputs).unflatten(-1, (-1, 2 * head)).chunk(2, dim=-1)
         key = self.k_proj(inputs).unflatten(-1, (-1, head))
-        query = _rotate(self.q_norm(query), rotary).transpose(1, 2)
-        key = _rotate(self.k_norm(key), rotary).repeat_interleave(repeats, dim=2).transpose(1, 2)
+        query = apply_rotary(self.q_norm(query), rotary).transpose(1, 2)
+        key = apply_rotary(self.k_norm(key), rotary).repeat_interleave(repeats, dim=2).transpose(1, 2)
         value = self.v_proj(inputs).unflatten(-1, (-1, head)).repeat_interleave(repeats, dim=2).transpose(1, 2)
         scores = (query @ key.transpose(-1, -2)) * head**-0.5
         visible = self.indexer(inputs, rotary).unsqueeze(1)

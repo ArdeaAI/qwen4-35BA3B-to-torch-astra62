@@ -77,3 +77,28 @@ Run `uv run poe test` for the local checks. To compare intermediate activations 
 ```sh
 uv run --locked --with 'transformers @ https://github.com/huggingface/transformers/archive/99072df78023800debf516bf7f37b92ba39ebfeb.tar.gz' --with einops python -m pytest -q tests/test_decoder_reference.py
 ```
+
+## Run an image and text prompt
+
+`Qwen4ForConditionalGeneration` builds the complete architecture from either preset. Try one normalized, synthetic RGB image with the tiny preset. A 64 × 96 image gives the patch encoder a 4 × 6 grid. The merger combines each 2 × 2 neighborhood, leaving six vectors to insert at six image placeholder IDs. [Vision encoder](../qwentorch/model/vision.py) · [Multimodal forward pass](../qwentorch/model/multimodal.py)
+
+```python
+import torch
+
+from qwentorch.model.config import TINY_CONFIG
+from qwentorch.model.multimodal import Qwen4ForConditionalGeneration
+
+config = TINY_CONFIG
+model = Qwen4ForConditionalGeneration(config).eval()
+image = torch.linspace(-1, 1, 3 * 64 * 96).reshape(3, 64, 96)
+prompt = [7, config.vision_start_token_id, *([config.image_token_id] * 6), config.vision_end_token_id, 9]
+with torch.no_grad():
+    output = model(torch.tensor([prompt]), media=[[image]])
+print(output.logits.shape)  # [1, 10, 512]
+```
+
+The outer `media` sequence follows the batch rows. Within each row, list the images or clips in prompt order. Use an empty list for a text-only row in a mixed batch. An entirely text-only batch can call `model(input_ids)`. The original token IDs still reach the decoder's n-gram embedding after the visual features replace the placeholder embeddings.
+
+Pass normalized floating-point tensors on the model's device. Images have shape `[3, height, width]`, and clips have shape `[frames, 3, height, width]`. Both spatial dimensions must be positive multiples of 32 for the published and tiny presets. A still image fills both time slots of one temporal patch. For an odd-length clip, the encoder repeats the final frame. Each pair of frames supplies its own span of video placeholders, with text or delimiter tokens between spans.
+
+Each visual span gets time, row, and column coordinates on its merged grid. In the example, the two leading tokens occupy positions 0 and 1. The six visual tokens start at position 2, with rows 2 and 3 and columns 2 through 4. The closing delimiter resumes at 5. The [multimodal reference test](../tests/test_multimodal_reference.py) compares image features, clip features, and prompt logits against the pinned Transformers model with identical parameters. Run the reference command above with `tests/test_multimodal_reference.py` to reproduce it.
