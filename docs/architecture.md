@@ -50,3 +50,30 @@ The tiny preset keeps one complete four-layer decoder cycle, n-gram injection, a
 The tiny vocabulary reserves ID 500 for both beginning and end of text, 501 and 502 for the vision delimiters, 503 for image placeholders, and 504 for video placeholders. Its input IDs belong to this local vocabulary. The published tokenizer emits IDs for the official preset.
 
 To inspect a preset from the checkout, run `uv run python -c 'from qwentorch.model.config import TINY_CONFIG; print(TINY_CONFIG.vision_config)'`. The configuration tests check the complete official preset against the pinned JSON digest and verify the dimensions shared across components. [Configuration tests](../tests/test_config.py)
+
+## Run the language decoder
+
+From the checkout, run this example with `uv run python`. It initializes 578,696 language and MTP parameters. Each of the four input IDs gets a row of 512 next-token scores. If MTP is enabled, its first row uses the decoder state at ID 7 and the embedding of ID 12 to score the following token, whose observed ID is 25.
+
+```python
+import torch
+
+from qwentorch.model.config import TINY_CONFIG
+from qwentorch.model.decoder import Qwen4LanguageModel
+
+model = Qwen4LanguageModel(TINY_CONFIG.text_config).eval()
+with torch.no_grad():
+    output = model(torch.tensor([[7, 12, 25, 9]]), predict_multiple_tokens=True)
+print(output.logits.shape)      # [1, 4, 512]
+print(output.mtp_logits.shape)  # [1, 3, 512]
+```
+
+Start in `Qwen4LanguageModel.forward` and follow one block. The tensor called `streams` has shape `[batch, tokens, 4, hidden_width]`. Each mixer combines its four streams before the attention or expert calculation and distributes the update back across them. The second block also reads the original token IDs for its n-gram features. [Decoder and prediction heads](../qwentorch/model/decoder.py) · [Residual connections and experts](../qwentorch/model/layers.py) · [N-gram embedding](../qwentorch/model/ngram.py)
+
+The decoder processes full, equal-length, unpadded sequences. DeltaNet updates its memory one token at a time. QSA builds an explicit attention mask so you can inspect which complete blocks and current tail each query sees. Like the pinned reference, it uses PyTorch's `topk` for selection. When past blocks tie at the cutoff, their selection order can vary with tensor shape or backend. Only the selected indices reach the attention mask, so learning the indexer's weights requires a training signal beyond next-token loss. The dense mask uses quadratic memory in sequence length. Use the tiny preset for this walkthrough. [DeltaNet recurrence](../qwentorch/model/delta_net.py) · [Sparse attention and block selection](../qwentorch/model/sparse_attention.py)
+
+Run `uv run poe test` for the local checks. To compare intermediate activations and logits against the pinned Transformers source with identical random weights, run the optional reference test. The MTP check uses the published fusion equations and Transformers' individual decoder components. [Reference test](../tests/test_decoder_reference.py)
+
+```sh
+uv run --locked --with 'transformers @ https://github.com/huggingface/transformers/archive/99072df78023800debf516bf7f37b92ba39ebfeb.tar.gz' --with einops python -m pytest -q tests/test_decoder_reference.py
+```

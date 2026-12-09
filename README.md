@@ -11,13 +11,14 @@ We want to use `uv` and `poethepoet` for running scripts so that I can either ru
 
 ## Repository layout
 
-`qwentorch/main.py` is the entry point for `uv run app`. The model configuration is in place. The remaining modules will arrive as we reach them in the walkthrough. Start with the [Qwen4 architecture map](docs/architecture.md).
+`qwentorch/main.py` is the entry point for `uv run app`. The model configuration and language decoder are in place. The remaining modules will arrive as we reach them in the walkthrough. Start with the [Qwen4 architecture map](docs/architecture.md) or [run the tiny decoder](docs/architecture.md#run-the-language-decoder).
 
 ```text
 qwentorch/
   main.py         Command entry points for app, train, and prompt
   model/          PyTorch configuration, language decoder, vision encoder, and their integration
     config.py     Official and tiny dimensions for the same architecture
+    decoder.py    Language decoder, next-token head, and auxiliary multi-token predictor
   data.py         Text and image preparation, tokenization, and batching
   train.py        Pretraining loop
   generate.py     Load a checkpoint and predict the next tokens
