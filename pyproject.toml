@@ -41,7 +41,7 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-root = ""
 namespace = true
-module-name = ["versal"]
+module-name = ["qwentorch"]
 
 
 [tool.ruff]
