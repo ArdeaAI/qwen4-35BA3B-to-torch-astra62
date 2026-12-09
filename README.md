@@ -43,5 +43,4 @@ Run `uv run app` to train, select a checkpoint to prompt, or instruction-tune fr
 Run `uv run poe devops` for lint, type checks, and tests. The architecture guide includes an optional comparison against the pinned Transformers implementation. [Reference test instructions](docs/architecture.md#run-the-language-decoder)
 
 ## License
-
-The Ardea AI Corp Internal Use License applies. Use outside designated Ardea AI projects requires written permission. [License terms](LICENSE)
+[License terms](LICENSE)
