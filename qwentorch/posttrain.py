@@ -22,6 +22,7 @@ class PosttrainingOptionsType:
     checkpoint: Path
     dataset: Path = DEFAULT_INSTRUCTIONS
     epochs: int = 12
+    steps: int | None = None
     learning_rate: float = 0.001
     seed: int = 42
     device: str = "cpu"
@@ -61,6 +62,8 @@ def evaluate(model: Qwen4ForConditionalGeneration, examples: list[InstructionExa
 
 
 def posttrain(options: PosttrainingOptionsType, *, output_root: Path = Path(".")) -> RunPathsType:
+    if options.steps is not None and options.steps < 1:
+        raise ValueError("Steps must be positive")
     if options.epochs < 1 or options.max_new_tokens < 1:
         raise ValueError("Epochs and evaluation token budget must be positive")
     if not math.isfinite(options.learning_rate) or options.learning_rate <= 0:
@@ -70,8 +73,14 @@ def posttrain(options: PosttrainingOptionsType, *, output_root: Path = Path(".")
     model, preset = load_checkpoint(options.checkpoint, options.device, mmap=False)
     bpe = text_bpe(preset, options.vocab_file)
     train, held_out = read_instructions(options.dataset, model.config.text_config, bpe)
+    total_steps = options.steps if options.steps is not None else options.epochs * len(train)
+    epochs = (total_steps + len(train) - 1) // len(train)
     run = create_run(output_root, f"{options.dataset.stem}-sft")
-    print(f"Tuning {preset} from {options.checkpoint}. {len(train)} training examples, {len(held_out)} held out. Run {run.model_dir.name}", flush=True)
+    print(
+        f"Tuning {preset} from {options.checkpoint} for {total_steps} optimizer updates. "
+        f"{len(train)} training examples, {len(held_out)} held out. Run {run.model_dir.name}",
+        flush=True,
+    )
     before = evaluate(model, held_out, bpe, options.max_new_tokens)
 
     torch.manual_seed(options.seed)
@@ -82,8 +91,9 @@ def posttrain(options: PosttrainingOptionsType, *, output_root: Path = Path(".")
     with (run.results_dir / "metrics.csv").open("x", encoding="utf-8", newline="", buffering=1) as handle:
         writer = csv.writer(handle)
         writer.writerow(("step", "epoch", "response_loss"))
-        for epoch in range(1, options.epochs + 1):
-            for index in torch.randperm(len(train), generator=generator).tolist():
+        for epoch in range(1, epochs + 1):
+            epoch_steps = min(len(train), total_steps - len(losses))
+            for index in torch.randperm(len(train), generator=generator)[:epoch_steps].tolist():
                 optimizer.zero_grad(set_to_none=True)
                 loss = response_loss(model, train[index])
                 if not torch.isfinite(loss):
@@ -93,8 +103,8 @@ def posttrain(options: PosttrainingOptionsType, *, output_root: Path = Path(".")
                 optimizer.step()
                 losses.append(loss.item())
                 writer.writerow((len(losses), epoch, losses[-1]))
-            mean_loss = sum(losses[-len(train) :]) / len(train)
-            print(f"Epoch {epoch}/{options.epochs}  mean response loss {mean_loss:.4f}", flush=True)
+            mean_loss = sum(losses[-epoch_steps:]) / epoch_steps
+            print(f"Epoch {epoch}/{epochs}  Step {len(losses)}/{total_steps}  mean response loss {mean_loss:.4f}", flush=True)
 
     after = evaluate(model, held_out, bpe, options.max_new_tokens)
     parent = str(options.checkpoint.resolve())
@@ -136,6 +146,7 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True, help="Starting checkpoint file")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_INSTRUCTIONS, help="Instruction JSONL with train and eval splits")
     parser.add_argument("--epochs", type=int, default=PosttrainingOptionsType.epochs, help="Passes through the training split")
+    parser.add_argument("--steps", type=int, help="Total optimizer updates (overrides the epoch budget)")
     parser.add_argument("--learning-rate", type=float, default=PosttrainingOptionsType.learning_rate, help="AdamW learning rate")
     parser.add_argument("--seed", type=int, default=PosttrainingOptionsType.seed, help="Training shuffle seed")
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default=PosttrainingOptionsType.device, help="PyTorch device")

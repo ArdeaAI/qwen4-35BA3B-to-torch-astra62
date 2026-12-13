@@ -1,10 +1,12 @@
+import csv
 import json
 from dataclasses import asdict
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
+from torch.optim.optimizer import register_optimizer_step_post_hook
 
 from qwentorch.data import TOKENIZERS, read_instructions
 from qwentorch.generate import load_checkpoint
@@ -61,3 +63,27 @@ def test_tuning_preserves_parent_and_saves_comparison(tmp_path: Path) -> None:
     for stage, restored in (("base", model), ("tuned", tuned)):
         (prediction,) = evaluate(restored, held_out, None, max_new_tokens=2)
         assert report["examples"][0][stage] == asdict(prediction)
+
+
+def test_step_override_repeats_and_stops_inside_epoch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    checkpoint = tmp_path / "base.pt"
+    model = Qwen4ForConditionalGeneration(TINY_CONFIG)
+    torch.save({"format_version": 1, "preset": "tiny", "config": asdict(TINY_CONFIG), "tokenizer": TOKENIZERS["tiny"], "model_state_dict": model.state_dict()}, checkpoint)
+    dataset = tmp_path / "pairs.jsonl"
+    write_pairs(dataset)
+    with dataset.open("a") as handle:
+        handle.write('\n{"split":"train","prompt":"C?","response":" C"}\n')
+
+    options = PosttrainingOptionsType(checkpoint=checkpoint, dataset=dataset, epochs=1, steps=5, max_new_tokens=1)
+    completed = Mock()
+    with register_optimizer_step_post_hook(completed):
+        run = posttrain(options, output_root=tmp_path)
+    assert completed.call_count == 5
+    with (run.results_dir / "metrics.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    assert [int(row["step"]) for row in rows] == [1, 2, 3, 4, 5]
+    assert [int(row["epoch"]) for row in rows] == [1, 1, 2, 2, 3]
+    assert torch.load(run.model_dir / "checkpoint.pt", weights_only=True)["step"] == completed.call_count
+    output = capsys.readouterr().out
+    assert output.index("5 optimizer updates") < output.index("Step 2/5")
+    assert f"Step 5/5  mean response loss {float(rows[-1]['response_loss']):.4f}" in output

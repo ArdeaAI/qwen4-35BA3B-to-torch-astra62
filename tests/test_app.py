@@ -11,10 +11,10 @@ def test_training_menu_selects_dataset_and_preset(tmp_path: Path, monkeypatch: p
     dataset = Path("datasets/short stories.txt")
     dataset.parent.mkdir()
     dataset.touch()
-    with patch("qwentorch.main.choose", side_effect=[1, None, 1, 0]):
+    with patch("qwentorch.main.choose", side_effect=[1, None, 1, 0]), patch("builtins.input", return_value=""):
         assert train_command() == ["qwentorch.train", "--preset", "tiny", "--dataset", str(dataset)]
-    with patch("qwentorch.main.choose", side_effect=[0, 1]):
-        assert train_command() == ["qwentorch.train", "--preset", "official"]
+    with patch("qwentorch.main.choose", side_effect=[0, 1]), patch("builtins.input", side_effect=["0", "abc", "37"]):
+        assert train_command() == ["qwentorch.train", "--preset", "official", "--steps", "37"]
 
 
 def test_prompt_menu_passes_literal_text_to_selected_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,5 +35,7 @@ def test_instruction_menu_uses_selected_checkpoint_and_pairs(tmp_path: Path, mon
     pairs = Path("datasets/pairs.jsonl")
     pairs.parent.mkdir()
     pairs.touch()
-    with patch("qwentorch.main.choose", side_effect=[0, None, 0, 1]):
+    with patch("qwentorch.main.choose", side_effect=[0, None, 0, 1]), patch("builtins.input", return_value=""):
         assert posttrain_command() == ["qwentorch.posttrain", "--checkpoint", str(parent), "--dataset", str(pairs)]
+    with patch("qwentorch.main.choose", side_effect=[0, 1]), patch("builtins.input", side_effect=["-1", "1.5", "37"]):
+        assert posttrain_command() == ["qwentorch.posttrain", "--checkpoint", str(parent), "--dataset", str(pairs), "--steps", "37"]

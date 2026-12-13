@@ -15,19 +15,37 @@ def choose_dataset(title: str, bundled: Path) -> Path | None:
     return choices[index] if index is not None else None
 
 
+def step_arguments(default: str) -> list[str] | None:
+    while True:
+        try:
+            value = input(f"Optimizer updates [Enter for {default}] › ").strip()
+            if not value:
+                return []
+            steps = int(value)
+            if steps > 0:
+                return ["--steps", str(steps)]
+        except EOFError:
+            return None
+        except ValueError:
+            pass
+        print("Enter a positive integer.")
+
+
 def train_command() -> list[str] | None:
     from qwentorch.data import DEFAULT_DATASET
+    from qwentorch.train import TrainingOptionsType
 
     while True:
         dataset = choose_dataset("Train · Choose text", DEFAULT_DATASET)
         if dataset is None:
             return None
-        preset = choose(f"Train · {dataset.name} · Choose preset to start", ["Tiny (CPU)", "Official (CPU, 114 GB for weights alone)"])
+        preset = choose(f"Train · {dataset.name} · Choose preset", ["Tiny (CPU)", "Official (CPU, 114 GB for weights alone)"])
         if preset is not None:
             command = ["qwentorch.train", "--preset", ("tiny", "official")[preset]]
             if dataset != DEFAULT_DATASET:
                 command.extend(["--dataset", str(dataset)])
-            return command
+            steps = step_arguments(str(TrainingOptionsType.steps))
+            return [*command, *steps] if steps is not None else None
 
 
 def choose_checkpoint(title: str) -> Path | None:
@@ -57,14 +75,18 @@ def prompt_command() -> list[str] | None:
 
 def posttrain_command() -> list[str] | None:
     from qwentorch.data import DEFAULT_INSTRUCTIONS
+    from qwentorch.posttrain import PosttrainingOptionsType
 
     while True:
         checkpoint = choose_checkpoint("Instruction tuning · Choose a starting checkpoint")
         if checkpoint is None:
             return None
-        dataset = choose_dataset("Instruction tuning · Choose training and evaluation pairs to start", DEFAULT_INSTRUCTIONS)
+        dataset = choose_dataset("Instruction tuning · Choose training and evaluation pairs", DEFAULT_INSTRUCTIONS)
         if dataset is not None:
-            return ["qwentorch.posttrain", "--checkpoint", str(checkpoint), "--dataset", str(dataset)]
+            steps = step_arguments(f"{PosttrainingOptionsType.epochs} epochs")
+            if steps is None:
+                return None
+            return ["qwentorch.posttrain", "--checkpoint", str(checkpoint), "--dataset", str(dataset), *steps]
 
 
 def main() -> None:

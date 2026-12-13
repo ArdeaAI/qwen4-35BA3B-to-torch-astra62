@@ -57,7 +57,7 @@ def train(options: TrainingOptionsType, *, output_root: Path = Path(".")) -> Run
     window = corpus[: options.sequence_length + 1].to(device)
     initial_loss = _probe_loss(model, window)
     run = create_run(output_root, options.slug if options.slug is not None else options.dataset.stem)
-    print(f"Training {options.preset} on {len(corpus)} tokens using {device}. Run {run.model_dir.name}", flush=True)
+    print(f"Training {options.preset} on {len(corpus)} tokens using {device} for {options.steps} optimizer updates. Run {run.model_dir.name}", flush=True)
 
     model.train()
     next_token_losses: list[float] = []
@@ -95,7 +95,7 @@ def train(options: TrainingOptionsType, *, output_root: Path = Path(".")) -> Run
         "preset": options.preset,
         "config": asdict(config),
         "tokenizer": TOKENIZERS[options.preset],
-        "step": options.steps,
+        "step": len(next_token_losses),
         "training": {**asdict(options), "dataset": str(options.dataset), "vocab_file": str(options.vocab_file) if options.vocab_file else None},
         "probe_loss_before": initial_loss,
         "probe_loss_after": final_loss,
