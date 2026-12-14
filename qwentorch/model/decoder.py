@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import cast
 
 import torch
 from torch import Tensor, nn
@@ -9,11 +10,14 @@ from qwentorch.model.layers import MixtureOfExperts, ResidualConnection, RMSNorm
 from qwentorch.model.ngram import PerLayerEmbedding
 from qwentorch.model.sparse_attention import RotaryPair, SparseAttention, rotary_embeddings
 
+type DeltaMemory = tuple[Tensor, ...]
+
 
 @dataclass(frozen=True)
 class DecoderOutputType:
     logits: Tensor
     mtp_logits: Tensor | None
+    memory: DeltaMemory | None = None
 
 
 class DecoderBlock(nn.Module):
@@ -27,17 +31,27 @@ class DecoderBlock(nn.Module):
         self.mlp = MixtureOfExperts(config)
 
     def forward(self, streams: Tensor, input_ids: Tensor, rotary: RotaryPair) -> Tensor:
+        streams, _ = self._apply_block(streams, input_ids, rotary, None, False)
+        return streams
+
+    def forward_with_memory(self, streams: Tensor, input_ids: Tensor, rotary: RotaryPair, memory: Tensor | None) -> tuple[Tensor, Tensor | None]:
+        return self._apply_block(streams, input_ids, rotary, memory, True)
+
+    def _apply_block(self, streams: Tensor, input_ids: Tensor, rotary: RotaryPair, memory: Tensor | None, carry: bool) -> tuple[Tensor, Tensor | None]:
         if self.ple is not None:
             streams = streams + self.ple(streams, input_ids)
         mixed, normalized = self.attn_hyper_connection(streams)
         if self.linear_attn is not None:
-            attended = self.linear_attn(mixed)
+            if carry:
+                attended, memory = self.linear_attn.forward_with_memory(mixed, memory)
+            else:
+                attended = self.linear_attn(mixed)
         else:
             assert self.self_attn is not None
             attended = self.self_attn(mixed, rotary)
         streams = self.attn_hyper_connection.inject(streams, normalized, attended)
         mixed, normalized = self.mlp_hyper_connection(streams)
-        return self.mlp_hyper_connection.inject(streams, normalized, self.mlp(mixed))
+        return self.mlp_hyper_connection.inject(streams, normalized, self.mlp(mixed)), memory
 
 
 class MultiTokenPredictor(nn.Module):
@@ -88,6 +102,8 @@ class Qwen4LanguageModel(nn.Module):
         inputs_embeds: Tensor | None = None,
         position_ids: Tensor | None = None,
         predict_multiple_tokens: bool = False,
+        initial_memory: DeltaMemory | None = None,
+        return_memory: bool = False,
     ) -> DecoderOutputType:
         """
         Score the next token at each position in a batch of equal-length, unpadded sequences.
@@ -97,9 +113,13 @@ class Qwen4LanguageModel(nn.Module):
             inputs_embeds: Optional decoder-width embeddings with image features already inserted.
             position_ids: Optional time, row, and column coordinates with shape [3, batch, length].
             predict_multiple_tokens: Also use token t+1 and decoder streams at t to score token t+2.
+            initial_memory: Optional DeltaNet matrices in recurrent-layer order. Convolution, lexical and
+                sparse attention history start fresh at this boundary.
+            return_memory: Include the terminal float32 matrices without detaching their gradients.
 
         Returns:
-            Main logits [batch, length, vocabulary] and optional MTP logits [batch, length-1, vocabulary].
+            Main logits [batch, length, vocabulary], optional MTP logits [batch, length-1, vocabulary],
+            and optional recurrent matrices [batch, value heads, key width, value width].
         """
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be a two-dimensional integer tensor")
@@ -120,8 +140,21 @@ class Qwen4LanguageModel(nn.Module):
 
         rotary = rotary_embeddings(self.config, position_ids, inputs_embeds.dtype)
         streams = inputs_embeds.unsqueeze(-2).expand(-1, -1, self.config.hc_count, -1)
-        for layer in self.layers:
-            streams = layer(streams, input_ids, rotary)
+        memories: list[Tensor] = []
+        if initial_memory is not None and len(initial_memory) != self.config.layer_types.count("linear_attention"):
+            raise ValueError("Expected one initial memory per DeltaNet layer")
+        recurrent_index = 0
+        for module in self.layers:
+            layer = cast(DecoderBlock, module)
+            if layer.linear_attn is not None and (return_memory or initial_memory is not None):
+                state = initial_memory[recurrent_index] if initial_memory is not None else None
+                streams, state = layer.forward_with_memory(streams, input_ids, rotary, state)
+                if return_memory:
+                    assert state is not None
+                    memories.append(state)
+                recurrent_index += 1
+            else:
+                streams = layer(streams, input_ids, rotary)
         mixed, _ = self.hyper_connection_mixer(streams)
         logits = self.lm_head(mixed)
         mtp_logits = None
@@ -131,4 +164,4 @@ class Qwen4LanguageModel(nn.Module):
                 next_rotary = (rotary[0][:, 1:], rotary[1][:, 1:])
                 draft = self.mtp(streams[:, :-1], inputs_embeds[:, 1:], input_ids[:, 1:], next_rotary)
                 mtp_logits = self.lm_head(draft)
-        return DecoderOutputType(logits, mtp_logits)
+        return DecoderOutputType(logits, mtp_logits, tuple(memories) if return_memory else None)
